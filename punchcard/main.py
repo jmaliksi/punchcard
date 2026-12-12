@@ -24,6 +24,7 @@ DATABASE = 'data/db.db'
 SECRET_KEY = os.environ.get('PUNCHCARD_SECRET_KEY', secrets.token_urlsafe(32))
 ALGORITHM = "HS256"
 SESSION_DURATION_DAYS = int(os.environ.get('PUNCHCARD_SESSION_DURATION', 30))
+SYNC_INTERVAL_MS = int(os.environ.get('PUNCHCARD_SYNC_INTERVAL', 30 * 60 * 1000))
 
 app = FastAPI(
     title='Punchcard',
@@ -192,12 +193,14 @@ async def get_punchcard(request: Request, authed: Annotated[bool, Depends(auth)]
             "date": date.today().day,
         },
         'auto_refresh_timeout': int(os.environ.get('PUNCHCARD_AUTO_REFRESH_TIMEOUT', -1)),
+        'sync_interval': SYNC_INTERVAL_MS,
         'widget': widget,
     }
     with db() as conn:
         context['years'] = [row['year'] for row in conn.execute('SELECT distinct(year) FROM punchcards ORDER BY year DESC')]
         if year == -1 and context['years']:
             year = context['years'][0]
+            context['year'] = year
         context['punchcards'] = [Punchcard.load_json(row['punches']).to_template_var() for row in conn.execute('SELECT * FROM punchcards WHERE year=? ORDER BY label', (year,))]
 
     response = templates.TemplateResponse(
@@ -218,6 +221,24 @@ async def get_punchcard(request: Request, authed: Annotated[bool, Depends(auth)]
         )
 
     return response
+
+
+@app.get('/punchcard/state')
+async def punchcard_state(authed: Annotated[bool, Depends(auth)], year: int = -1):
+    with db() as conn:
+        if year == -1:
+            row = conn.execute('SELECT year FROM punchcards ORDER BY year DESC LIMIT 1').fetchone()
+            if row:
+                year = row['year']
+        cards = [Punchcard.load_json(r['punches']).to_json() for r in conn.execute('SELECT * FROM punchcards WHERE year=? ORDER BY label', (year, ))]
+    return {
+        'year': year,
+        'today': {
+            'month': date.today().month,
+            'date': date.today().day,
+        },
+        'punchcards': cards,
+    }
 
 
 class PunchBody(BaseModel):

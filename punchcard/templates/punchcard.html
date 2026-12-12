@@ -97,12 +97,52 @@
                 }
             }
 
+            function syncState() {
+                fetch(`{{url_for("punchcard_state")}}?year={{ year }}`, {
+                    headers: {'Accept': 'application/json'}
+                }).then((response) => response.json()).then((data) => {
+                    const cards = Array.from(document.querySelectorAll('.punchcard'));
+                    const domIds = new Set(cards.map((card) => card.dataset.id));
+                    const serverIds = new Set(data.punchcards.map((card) => card.id));
+                    if (domIds.size !== serverIds.size || ![...serverIds].every((id) => domIds.has(id))) {
+                        window.location.reload();
+                        return;
+                    }
+                    document.querySelectorAll('.day.today, .day.punched-today').forEach((cell) => {
+                        cell.classList.remove('today', 'punched-today');
+                    });
+                    const todayCell = document.querySelector(`.day[data-month="${data.today.month}"][data-day="${data.today.date}"]`);
+                    if (todayCell) {
+                        todayCell.classList.add('today');
+                    }
+                    data.punchcards.forEach((card) => {
+                        const cardEl = document.querySelector(`.punchcard[data-id="${card.id}"]`);
+                        if (!cardEl) {
+                            return;
+                        }
+                        const punched = new Set(card.punches.map(([month, day]) => `${month}-${day}`));
+                        cardEl.querySelectorAll('.day').forEach((cell) => {
+                            const isPunched = punched.has(`${cell.dataset.month}-${cell.dataset.day}`);
+                            cell.classList.toggle('punched', isPunched);
+                            cell.classList.toggle('unpunched', !isPunched);
+                            if (cell.classList.contains('today')) {
+                                cell.classList.toggle('punched-today', isPunched);
+                            }
+                        });
+                    });
+                }).catch(() => {});
+            }
+
             window.onload = () => {
                 if ({{ auto_refresh_timeout }} >= 0) {
                     sessionStorage.setItem("pageLoadedAt", Date.now());
                 }
+                if ({{ sync_interval }} >= 0) {
+                    setInterval(syncState, {{ sync_interval }});
+                }
             }
             window.onfocus = () => {
+                syncState();
                 const refreshTimeout = {{ auto_refresh_timeout }};
                 if (refreshTimeout < 0) {
                     return;
@@ -127,7 +167,7 @@
         <button onclick="logout()" class="newcardbutton" style="margin-left: 10px;">Logout</button>
         <div>
             {% for punchcard in punchcards %}
-                <div class="punchcard">
+                <div class="punchcard" data-id="{{punchcard.id}}">
                     <form onsubmit='return updateLabel(event, "{{url_for("update_punchcard", id=punchcard.id)}}", "{{punchcard.label}}")' class="headerForm" autocomplete="off">
                         <input type="hidden" name="punchcardId" value="{{punchcard.id}}" />
                         <input type="text" class="caveat headerInput" value="{{punchcard.label}}" name="label" />
@@ -146,6 +186,7 @@
                                 {% if day[0] != -1 %}
                                     <div
                                         class='day {{"punched" if day[1] else "unpunched"}} {{"today" if loop.index == today.month and day[0] == today.date else ""}} {{"punched-today" if day[1] and loop.index == today.month and day[0] == today.date else ""}}'
+                                        data-month="{{loop.index}}" data-day="{{day[0]}}"
                                         onclick='punch(this, "{{url_for("punch_punchcard", id=punchcard.id)}}", {{loop.index}}, {{day[0]}})'
                                             >{{day[0]}}</div>
                                 {% else %}
