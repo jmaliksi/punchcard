@@ -1,0 +1,8 @@
+/* Punchcard widget-mode overrides.
+ * Loaded only when the page is requested with ?widget=1 (e.g. from a desktop
+ * widget embedding the page). The embedding WebEngine view must also be
+ * configured for a transparent background for this to take effect. */
+
+html.widget {
+    background-color: transparent;
+}
