@@ -182,8 +182,7 @@ async def index():
     return RedirectResponse(url='/punchcard', status_code=302)
 
 
-@app.get('/punchcard', response_class=HTMLResponse)
-async def get_punchcard(request: Request, authed: Annotated[bool, Depends(auth)], year: int = -1, widget: bool = False):
+async def render_punchcard_page(request: Request, year: int, widget: bool) -> HTMLResponse:
     context = {
         "year": year,
         "years": [],
@@ -221,6 +220,18 @@ async def get_punchcard(request: Request, authed: Annotated[bool, Depends(auth)]
         )
 
     return response
+
+
+@app.get('/punchcard', response_class=HTMLResponse)
+async def get_punchcard(request: Request, authed: Annotated[bool, Depends(auth)], year: int = -1, widget: bool = False):
+    if widget:
+        return RedirectResponse(url=f'/widget?year={year}' if year != -1 else '/widget', status_code=302)
+    return await render_punchcard_page(request, year, widget=False)
+
+
+@app.get('/widget', response_class=HTMLResponse)
+async def get_widget(request: Request, authed: Annotated[bool, Depends(auth)], year: int = -1):
+    return await render_punchcard_page(request, year, widget=True)
 
 
 @app.get('/punchcard/state')
