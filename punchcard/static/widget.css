@@ -6,3 +6,10 @@
 html.widget {
     background-color: transparent;
 }
+
+/* The normal-mode label is a block-level <form>; the widget-mode replacement
+ * is an inline <span>, which would sit beside the inline-grid instead of
+ * above it. Restore block layout. */
+html.widget span.headerInput {
+    display: block;
+}
