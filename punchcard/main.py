@@ -160,7 +160,37 @@ class Punchcard:
         }
 
 
+TOKENS_DIR = 'data/tokens'
+
+
+def valid_api_token(request: Request) -> bool:
+    """Check the Authorization: Bearer <token> header against data/tokens/.
+
+    Each file in TOKENS_DIR is one live token (filename = name, content =
+    token string). Revoking a token means deleting its file.
+    """
+    header = request.headers.get('authorization', '')
+    if header[:7].lower() != 'bearer ':
+        return False
+    presented = header[7:].strip()
+    if not presented or not os.path.isdir(TOKENS_DIR):
+        return False
+    for name in os.listdir(TOKENS_DIR):
+        path = os.path.join(TOKENS_DIR, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path) as f:
+                stored = f.read().strip()
+        except OSError:
+            continue
+        if stored and secrets.compare_digest(presented, stored):
+            return True
+    return False
+
+
 def auth(request: Request):
+    """HTML routes: session cookie or API token; redirect to login on failure."""
     # If no credentials are configured, skip authentication
     if not AUTH_REQUIRED:
         return True
@@ -170,7 +200,45 @@ def auth(request: Request):
     if session_token and verify_jwt_token(session_token):
         return True
 
+    # Check for a long-lived API token
+    if valid_api_token(request):
+        return True
+
     # If no valid session, redirect to login page
+    raise HTTPException(
+        status_code=status.HTTP_302_FOUND,
+        headers={"Location": "/login"}
+    )
+
+
+def auth_json(request: Request):
+    """JSON API routes (state, punch): cookie or token; 401 on failure."""
+    if not AUTH_REQUIRED:
+        return True
+
+    session_token = request.cookies.get('punchcard_session')
+    if session_token and verify_jwt_token(session_token):
+        return True
+
+    if valid_api_token(request):
+        return True
+
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+
+
+def auth_write(request: Request):
+    """Card CRUD: session cookie only (or auth disabled); redirect on failure.
+
+    API tokens authenticate reads and punches (via `auth`/`auth_json`), but
+    never card CRUD — these routes reject them.
+    """
+    if not AUTH_REQUIRED:
+        return True
+
+    session_token = request.cookies.get('punchcard_session')
+    if session_token and verify_jwt_token(session_token):
+        return True
+
     raise HTTPException(
         status_code=status.HTTP_302_FOUND,
         headers={"Location": "/login"}
@@ -235,7 +303,7 @@ async def get_widget(request: Request, authed: Annotated[bool, Depends(auth)], y
 
 
 @app.get('/punchcard/state')
-async def punchcard_state(authed: Annotated[bool, Depends(auth)], year: int = -1):
+async def punchcard_state(authed: Annotated[bool, Depends(auth_json)], year: int = -1):
     with db() as conn:
         if year == -1:
             row = conn.execute('SELECT year FROM punchcards ORDER BY year DESC LIMIT 1').fetchone()
@@ -260,7 +328,7 @@ class PunchBody(BaseModel):
 
 @app.put('/punchcard/{id}/punch')
 @limiter.limit("10/second")
-async def punch_punchcard(request: Request, id: str, punch: PunchBody, authed: Annotated[bool, Depends(auth)]):
+async def punch_punchcard(request: Request, id: str, punch: PunchBody, authed: Annotated[bool, Depends(auth_json)]):
     punchcard = Punchcard.get_db(id)
     punchcard.punch(punch.month, punch.day, punch.punch)
     punchcard.save()
@@ -273,14 +341,14 @@ class NewPunchcard(BaseModel):
 
 
 @app.post('/punchcard')
-async def create_punchcard(punchcard: NewPunchcard, authed: Annotated[bool, Depends(auth)]):
+async def create_punchcard(punchcard: NewPunchcard, authed: Annotated[bool, Depends(auth_write)]):
     pc = Punchcard(punchcard.year, punchcard.label)
     pc.save()
     return {'ok': True}
 
 
 @app.delete('/punchcard/{id}')
-async def delete_punchcard(id: str, authed: Annotated[bool, Depends(auth)]):
+async def delete_punchcard(id: str, authed: Annotated[bool, Depends(auth_write)]):
     with db() as conn:
         conn.execute('DELETE FROM punchcards WHERE id=?', (id, ))
     return {'ok': True}
@@ -297,7 +365,7 @@ class LoginResponse(BaseModel):
 
 
 @app.put('/punchcard/{id}')
-async def update_punchcard(id: str, authed: Annotated[bool, Depends(auth)], update: UpdatePunchcard):
+async def update_punchcard(id: str, authed: Annotated[bool, Depends(auth_write)], update: UpdatePunchcard):
     # crud more like piece of crud amirite
     pc = Punchcard.get_db(id)
     if update.year is not None:
